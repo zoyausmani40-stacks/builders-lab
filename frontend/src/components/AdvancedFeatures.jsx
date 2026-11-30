@@ -8,6 +8,10 @@ import api from '../api';
 
 export function AIHelper({ form, setForm }) {
   const [loading, setLoading] = useState(false), [suggestion, setSuggestion] = useState(null), [error, setError] = useState('');
+  useEffect(() => {
+    setSuggestion(null);
+    setError('');
+  }, [form.description]);
   const suggest = async () => {
     setLoading(true); setError('');
     try { const { data } = await api.post('/advanced/ai/suggest', { description: form.description }); setSuggestion(data); }
@@ -22,6 +26,11 @@ export function AIHelper({ form, setForm }) {
 
 export function DuplicateChecker({ form, position }) {
   const [loading,setLoading]=useState(false), [result,setResult]=useState(null), [error,setError]=useState('');
+  useEffect(() => {
+    setResult(null);
+    setError('');
+  }, [form.description, position?.[0], position?.[1]]);
+
   const check = async () => {
     if (!position || position.length < 2) {
       setError('Please select a location before checking duplicates.');
@@ -81,6 +90,8 @@ export default function AdvancedFeatures() {
   const [workers, setWorkers] = useState([]);
   const [error, setError] = useState('');
   const [notificationError, setNotificationError] = useState('');
+  const [markingId, setMarkingId] = useState(null);
+  const [markingAll, setMarkingAll] = useState(false);
   const canManage=['officer','admin'].includes(user?.role);
   const hasUnread = notifications.some(n => !n.read);
   const loadNotifications = async () => {
@@ -106,7 +117,10 @@ export default function AdvancedFeatures() {
     return()=>{clearInterval(timer);socket.disconnect()};
   },[]);
   useEffect(()=>{if(!canManage)return;Promise.all([api.get('/advanced/heatmap'),api.get('/advanced/workers/performance')]).then(([a,b])=>{setPoints(a.data);setWorkers(b.data)}).catch(e=>setError(e.response?.data?.message||'Could not load management metrics.'))},[canManage]);
+  
   const markRead = async (id) => {
+    setMarkingId(id);
+
     try {
       await api.patch(`/advanced/notifications/${id}/read`);
 
@@ -121,10 +135,14 @@ export default function AdvancedFeatures() {
       setNotificationError(
         e.response?.data?.message || 'Could not mark notification as read.'
       );
+    } finally {
+      setMarkingId(null);
     }
   };
 
   const markAll = async () => {
+    setMarkingAll(true);
+
     try {
       await api.patch('/advanced/notifications/read-all');
 
@@ -137,11 +155,14 @@ export default function AdvancedFeatures() {
       setNotificationError(
         e.response?.data?.message || 'Could not mark all notifications as read.'
       );
+    } finally {
+      setMarkingAll(false);
     }
   };
+
   return <><div className="page-title"><div><span className="eyebrow">CIVICGRID INTELLIGENCE</span><h1>Advanced features</h1><p>Notifications, issue insights and service performance.</p></div></div>
     {error&&<div className="alert">{error}</div>}
-    <section className="panel advanced-panel"><div className="section-top"><h3>Notifications</h3><button className="btn btn-outline btn-small" onClick={markAll} disabled={!hasUnread}>Mark all read</button></div>{notificationError&&<div className="alert">{notificationError}</div>}{!notifications.length?<p className="muted">No notifications yet. Updates about your complaints will appear here.</p>:<div className="notification-list">{notifications.map(n=><div key={n._id} className={`notification-item ${n.read?'is-read':''}`}><span className="notification-dot"/><div><b>{n.title}</b><p>{n.message}</p><small>{new Date(n.createdAt).toLocaleString()} {n.issue&&n.issue._id&&<> · <Link to={`/issues/${n.issue._id}`}>View complaint</Link></>}</small></div>{!n.read&&<button className="btn btn-outline btn-small" onClick={()=>markRead(n._id)}>Mark read</button>}</div>)}</div>}</section>
+    <section className="panel advanced-panel"><div className="section-top"><h3>Notifications</h3><button className="btn btn-outline btn-small" onClick={markAll} disabled={!hasUnread || markingAll || markingId !== null}>{markingAll ? 'Marking...' : 'Mark all read'}</button></div>{notificationError&&<div className="alert">{notificationError}</div>}{!notifications.length?<p className="muted">No notifications yet. Updates about your complaints will appear here.</p>:<div className="notification-list">{notifications.map(n=><div key={n._id} className={`notification-item ${n.read?'is-read':''}`}><span className="notification-dot"/><div><b>{n.title}</b><p>{n.message}</p><small>{new Date(n.createdAt).toLocaleString()} {n.issue&&n.issue._id&&<> · <Link to={`/issues/${n.issue._id}`}>View complaint</Link></>}</small></div>{!n.read && <button className="btn btn-outline btn-small" onClick={() => markRead(n._id)} disabled={markingId === n._id || markingAll}>{markingId === n._id ? 'Marking...' : 'Mark read'}</button>}</div>)}</div>}</section>
     {canManage&&<><section className="panel advanced-panel"><h3>Issue heatmap</h3><p className="muted">Heat intensity reflects complaint concentration and priority; red zones need closer attention.</p><MapContainer center={points.length?[points[0].lat,points[0].lng]:[27.4924,77.6737]} zoom={11} style={{height:350,width:'100%',borderRadius:14}}><TileLayer attribution='&copy; OpenStreetMap contributors' url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"/><HeatLayer points={points}/></MapContainer><small className="muted">{points.length} mapped complaints</small></section>
       <section className="panel advanced-panel"><h3>Worker performance</h3>{!workers.length?<p className="muted">No active field workers found.</p>:<div className="performance-grid">{workers.map(w=><div className="performance-card" key={w._id}><b>{w.name}</b><small>{w.department}</small><div><span>Completed</span><strong>{w.completed}</strong></div><div><span>Pending</span><strong>{w.pending}</strong></div><div><span>Total assigned</span><strong>{w.total}</strong></div><div><span>Avg. resolution</span><strong>{w.averageResolutionHours==null?'—':`${w.averageResolutionHours} h`}</strong></div></div>)}</div>}</section></>}
   </>;
