@@ -72,14 +72,40 @@ export function FeedbackForm({ issue }) {
 
 function HeatLayer({ points }) {
   const map = useMap();
+
   useEffect(() => {
     if (!points.length) return;
-    const layer = L.heatLayer(points.map(p => [p.lat, p.lng, p.intensity]), {
-      radius: 30, blur: 22, maxZoom: 17,
-      gradient: { 0.2: '#16865f', 0.5: '#e5a000', 0.8: '#d94841' }
-    }).addTo(map);
-    return () => { map.removeLayer(layer); };
+
+    const coordinates = points.map(p => [p.lat, p.lng]);
+
+    const layer = L.heatLayer(
+      points.map(p => [p.lat, p.lng, p.intensity]),
+      {
+        radius: 30,
+        blur: 22,
+        maxZoom: 17,
+        gradient: {
+          0.2: '#16865f',
+          0.5: '#e5a000',
+          0.8: '#d94841'
+        }
+      }
+    ).addTo(map);
+
+    if (coordinates.length === 1) {
+      map.setView(coordinates[0], 13);
+    } else {
+      map.fitBounds(L.latLngBounds(coordinates), {
+        padding: [30, 30],
+        maxZoom: 13
+      });
+    }
+
+    return () => {
+      map.removeLayer(layer);
+    };
   }, [map, points]);
+
   return null;
 }
 
