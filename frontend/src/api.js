@@ -2,7 +2,7 @@ import axios from 'axios';
 
 const baseURL = import.meta.env.VITE_API_URL 
   ? `${import.meta.env.VITE_API_URL}/api` 
-  : 'https://onrender.com';
+  : 'https://civicgrid-backend-hr2m.onrender.com';
 
 const api = axios.create({ baseURL });
 
