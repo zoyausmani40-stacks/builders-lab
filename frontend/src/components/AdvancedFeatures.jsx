@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { io } from 'socket.io-client';
 import { MapContainer, TileLayer, useMap } from 'react-leaflet';
@@ -9,14 +9,35 @@ import api from '../api';
 export function AIHelper({ form, setForm }) {
   const [loading, setLoading] = useState(false), [suggestion, setSuggestion] = useState(null), [error, setError] = useState('');
   useEffect(() => {
+    requestId.current++;
     setSuggestion(null);
     setError('');
+    setLoading(false);
   }, [form.description]);
+  const requestId = useRef(0);
   const suggest = async () => {
-    setLoading(true); setError('');
-    try { const { data } = await api.post('/advanced/ai/suggest', { description: form.description }); setSuggestion(data); }
-    catch (e) { setError(e.response?.data?.message || 'Could not generate suggestions.'); }
-    finally { setLoading(false); }
+    const currentRequest = ++requestId.current;
+    const description = form.description;
+
+    setLoading(true);
+    setError('');
+    setSuggestion(null);
+
+    try {
+      const { data } = await api.post('/advanced/ai/suggest', { description });
+
+      if (currentRequest === requestId.current) {
+        setSuggestion(data);
+      }
+    } catch (e) {
+      if (currentRequest === requestId.current) {
+        setError(e.response?.data?.message || 'Could not generate suggestions.');
+      }
+    } finally {
+      if (currentRequest === requestId.current) {
+        setLoading(false);
+      }
+    }
   };
   return <section className="advanced-inline"><div className="advanced-inline-head"><div><b>✦ AI complaint assistant</b><small>Suggests a category, priority and title from your description.</small></div><button type="button" className="btn btn-outline btn-small" onClick={suggest} disabled={loading || form.description.trim().length < 8}>{loading ? 'Analysing…' : 'Get suggestions'}</button></div>
     {error && <p className="advanced-error">{error}</p>}
@@ -27,9 +48,13 @@ export function AIHelper({ form, setForm }) {
 export function DuplicateChecker({ form, position }) {
   const [loading,setLoading]=useState(false), [result,setResult]=useState(null), [error,setError]=useState('');
   useEffect(() => {
+    requestId.current++;
     setResult(null);
     setError('');
+    setLoading(false);
   }, [form.description, position?.[0], position?.[1]]);
+
+  const requestId = useRef(0);
 
   const check = async () => {
     if (!position || position.length < 2) {
@@ -37,22 +62,33 @@ export function DuplicateChecker({ form, position }) {
       return;
     }
 
+    const currentRequest = ++requestId.current;
+    const description = form.description;
+    const latitude = position[0];
+    const longitude = position[1];
+
     setLoading(true);
     setError('');
     setResult(null);
 
     try {
       const { data } = await api.post('/advanced/duplicates/check', {
-        description: form.description,
-        latitude: position[0],
-        longitude: position[1]
+        description,
+        latitude,
+        longitude
       });
 
-      setResult(data);
+      if (currentRequest === requestId.current) {
+        setResult(data);
+      }
     } catch (e) {
-      setError(e.response?.data?.message || 'Duplicate check failed.');
+      if (currentRequest === requestId.current) {
+        setError(e.response?.data?.message || 'Duplicate check failed.');
+      }
     } finally {
-      setLoading(false);
+      if (currentRequest === requestId.current) {
+        setLoading(false);
+      }
     }
   };
   return <section className="advanced-inline"><div className="advanced-inline-head"><div><b>⌕ Check for similar complaints</b><small>Checks complaints within 500 metres and compares descriptions.</small></div><button type="button" className="btn btn-outline btn-small" onClick={check} disabled={loading || form.description.trim().length < 8}>{loading?'Checking…':'Check duplicates'}</button></div>
@@ -188,7 +224,7 @@ export default function AdvancedFeatures() {
 
   return <><div className="page-title"><div><span className="eyebrow">CIVICGRID INTELLIGENCE</span><h1>Advanced features</h1><p>Notifications, issue insights and service performance.</p></div></div>
     {error&&<div className="alert">{error}</div>}
-    <section className="panel advanced-panel"><div className="section-top"><h3>Notifications</h3><button className="btn btn-outline btn-small" onClick={markAll} disabled={!hasUnread || markingAll || markingId !== null}>{markingAll ? 'Marking...' : 'Mark all read'}</button></div>{notificationError&&<div className="alert">{notificationError}</div>}{!notifications.length?<p className="muted">No notifications yet. Updates about your complaints will appear here.</p>:<div className="notification-list">{notifications.map(n=><div key={n._id} className={`notification-item ${n.read?'is-read':''}`}><span className="notification-dot"/><div><b>{n.title}</b><p>{n.message}</p><small>{new Date(n.createdAt).toLocaleString()} {n.issue&&n.issue._id&&<> · <Link to={`/issues/${n.issue._id}`}>View complaint</Link></>}</small></div>{!n.read && <button className="btn btn-outline btn-small" onClick={() => markRead(n._id)} disabled={markingId === n._id || markingAll}>{markingId === n._id ? 'Marking...' : 'Mark read'}</button>}</div>)}</div>}</section>
+    <section className="panel advanced-panel"><div className="section-top"><h3>Notifications</h3><button className="btn btn-outline btn-small" onClick={markAll} disabled={!hasUnread || markingAll || markingId !== null}>{markingAll ? 'Marking...' : 'Mark all read'}</button></div>{notificationError&&<div className="alert">{notificationError}</div>}{!notifications.length?<p className="muted">No notifications yet. Updates about your complaints will appear here.</p>:<div className="notification-list">{notifications.map(n=><div key={n._id} className={`notification-item ${n.read?'is-read':''}`}><span className="notification-dot"/><div><b>{n.title}</b><p>{n.message}</p><small>{new Date(n.createdAt).toLocaleString()} {n.issue&&n.issue._id&&<> · <Link to={`/issues/${n.issue._id}`}>View complaint</Link></>}</small></div>{!n.read && <button className="btn btn-outline btn-small" onClick={() => markRead(n._id)} disabled={markingId !== null || markingAll}>{markingId === n._id ? 'Marking...' : 'Mark read'}</button>}</div>)}</div>}</section>
     {canManage&&<><section className="panel advanced-panel"><h3>Issue heatmap</h3><p className="muted">Heat intensity reflects complaint concentration and priority; red zones need closer attention.</p><MapContainer center={points.length?[points[0].lat,points[0].lng]:[27.4924,77.6737]} zoom={11} style={{height:350,width:'100%',borderRadius:14}}><TileLayer attribution='&copy; OpenStreetMap contributors' url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"/><HeatLayer points={points}/></MapContainer><small className="muted">{points.length} mapped complaints</small></section>
       <section className="panel advanced-panel"><h3>Worker performance</h3>{!workers.length?<p className="muted">No active field workers found.</p>:<div className="performance-grid">{workers.map(w=><div className="performance-card" key={w._id}><b>{w.name}</b><small>{w.department}</small><div><span>Completed</span><strong>{w.completed}</strong></div><div><span>Pending</span><strong>{w.pending}</strong></div><div><span>Total assigned</span><strong>{w.total}</strong></div><div><span>Avg. resolution</span><strong>{w.averageResolutionHours==null?'—':`${w.averageResolutionHours} h`}</strong></div></div>)}</div>}</section></>}
   </>;
