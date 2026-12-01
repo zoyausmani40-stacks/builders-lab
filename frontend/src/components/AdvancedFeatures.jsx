@@ -48,9 +48,13 @@ export function AIHelper({ form, setForm }) {
 export function DuplicateChecker({ form, position }) {
   const [loading,setLoading]=useState(false), [result,setResult]=useState(null), [error,setError]=useState('');
   useEffect(() => {
+    requestId.current++;
     setResult(null);
     setError('');
+    setLoading(false);
   }, [form.description, position?.[0], position?.[1]]);
+
+  const requestId = useRef(0);
 
   const check = async () => {
     if (!position || position.length < 2) {
@@ -58,22 +62,33 @@ export function DuplicateChecker({ form, position }) {
       return;
     }
 
+    const currentRequest = ++requestId.current;
+    const description = form.description;
+    const latitude = position[0];
+    const longitude = position[1];
+
     setLoading(true);
     setError('');
     setResult(null);
 
     try {
       const { data } = await api.post('/advanced/duplicates/check', {
-        description: form.description,
-        latitude: position[0],
-        longitude: position[1]
+        description,
+        latitude,
+        longitude
       });
 
-      setResult(data);
+      if (currentRequest === requestId.current) {
+        setResult(data);
+      }
     } catch (e) {
-      setError(e.response?.data?.message || 'Duplicate check failed.');
+      if (currentRequest === requestId.current) {
+        setError(e.response?.data?.message || 'Duplicate check failed.');
+      }
     } finally {
-      setLoading(false);
+      if (currentRequest === requestId.current) {
+        setLoading(false);
+      }
     }
   };
   return <section className="advanced-inline"><div className="advanced-inline-head"><div><b>⌕ Check for similar complaints</b><small>Checks complaints within 500 metres and compares descriptions.</small></div><button type="button" className="btn btn-outline btn-small" onClick={check} disabled={loading || form.description.trim().length < 8}>{loading?'Checking…':'Check duplicates'}</button></div>
