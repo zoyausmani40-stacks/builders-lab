@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { io } from 'socket.io-client';
 import { MapContainer, TileLayer, useMap } from 'react-leaflet';
@@ -9,14 +9,35 @@ import api from '../api';
 export function AIHelper({ form, setForm }) {
   const [loading, setLoading] = useState(false), [suggestion, setSuggestion] = useState(null), [error, setError] = useState('');
   useEffect(() => {
+    requestId.current++;
     setSuggestion(null);
     setError('');
+    setLoading(false);
   }, [form.description]);
+  const requestId = useRef(0);
   const suggest = async () => {
-    setLoading(true); setError('');
-    try { const { data } = await api.post('/advanced/ai/suggest', { description: form.description }); setSuggestion(data); }
-    catch (e) { setError(e.response?.data?.message || 'Could not generate suggestions.'); }
-    finally { setLoading(false); }
+    const currentRequest = ++requestId.current;
+    const description = form.description;
+
+    setLoading(true);
+    setError('');
+    setSuggestion(null);
+
+    try {
+      const { data } = await api.post('/advanced/ai/suggest', { description });
+
+      if (currentRequest === requestId.current) {
+        setSuggestion(data);
+      }
+    } catch (e) {
+      if (currentRequest === requestId.current) {
+        setError(e.response?.data?.message || 'Could not generate suggestions.');
+      }
+    } finally {
+      if (currentRequest === requestId.current) {
+        setLoading(false);
+      }
+    }
   };
   return <section className="advanced-inline"><div className="advanced-inline-head"><div><b>✦ AI complaint assistant</b><small>Suggests a category, priority and title from your description.</small></div><button type="button" className="btn btn-outline btn-small" onClick={suggest} disabled={loading || form.description.trim().length < 8}>{loading ? 'Analysing…' : 'Get suggestions'}</button></div>
     {error && <p className="advanced-error">{error}</p>}
