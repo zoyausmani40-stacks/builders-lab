@@ -75,7 +75,15 @@ router.post('/ai/suggest', protect, (req, res) => {
 router.get('/heatmap', protect, allow('officer','admin'), async (_req, res, next) => {
   try {
     const rows = await Issue.find({ status: { $ne: 'rejected' } }).select('location status priority').lean();
-    const points = rows.filter(x => x.location?.coordinates?.length === 2).map(x => ({
+    const points = rows.filter(x => {
+      const coords = x.location?.coordinates;
+      return Array.isArray(coords) &&
+      coords.length === 2 &&
+      Number.isFinite(coords[0]) &&
+      Number.isFinite(coords[1]) &&
+      coords[0] >= -180 && coords[0] <= 180 &&
+      coords[1] >= -90 && coords[1] <= 90;
+    }).map(x => ({
       lat: x.location.coordinates[1], lng: x.location.coordinates[0],
       intensity: x.priority === 'critical' ? 1 : x.priority === 'high' ? .8 : x.priority === 'medium' ? .55 : .3,
       status: x.status
@@ -114,6 +122,8 @@ router.post('/duplicates/check', protect, async (req, res, next) => {
     
     if (
       typeof description !== 'string' ||
+      latitude === undefined || latitude === null || latitude === '' ||
+      longitude === undefined || longitude === null || longitude === '' ||
       description.trim().length < 8 ||
       !Number.isFinite(lat) ||
       !Number.isFinite(lng) ||
