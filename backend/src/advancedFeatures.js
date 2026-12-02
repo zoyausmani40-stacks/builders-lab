@@ -154,15 +154,84 @@ router.post('/duplicates/check', protect, async (req, res, next) => {
 
 router.get('/workers/performance', protect, allow('officer','admin'), async (_req, res, next) => {
   try {
-    const workers = await User.find({ role: 'worker', active: true }).select('name email department').lean();
-    const metrics = await Promise.all(workers.map(async worker => {
-      const rows = await Issue.find({ assignedTo: worker._id }).select('status createdAt resolvedAt').lean();
-      const completed = rows.filter(x => x.status === 'resolved');
-      const durations = completed.filter(x => x.resolvedAt).map(x => (new Date(x.resolvedAt) - new Date(x.createdAt)) / 3600000).filter(Number.isFinite);
-      return { _id: worker._id, name: worker.name, department: worker.department, total: rows.length, completed: completed.length, pending: rows.filter(x => !['resolved','rejected'].includes(x.status)).length, averageResolutionHours: durations.length ? Math.round(durations.reduce((a,b)=>a+b,0)/durations.length*10)/10 : null };
+    const workers = await User.find({
+      role: 'worker',
+      active: true
+    }).select('name email department').lean();
+
+    const metrics = await Issue.aggregate([
+      {
+        $match: {
+          assignedTo: { $in: workers.map(w => w._id) }
+        }
+      },
+      {
+        $group: {
+          _id: '$assignedTo',
+          total: { $sum: 1 },
+          completed: {
+            $sum: { $cond: [{ $eq: ['$status', 'resolved'] }, 1, 0] }
+          },
+          pending: {
+            $sum: {
+              $cond: [
+                { $not: [{ $in: ['$status', ['resolved', 'rejected']] }] },
+                1,
+                0
+              ]
+            }
+          },
+          totalResolutionTime: {
+            $sum: {
+              $cond: [
+                {
+                  $and: [
+                    { $eq: ['$status', 'resolved'] },
+                    { $ne: ['$resolvedAt', null] }
+                  ]
+                },
+                { $subtract: ['$resolvedAt', '$createdAt'] },
+                0
+              ]
+            }
+          },
+          resolvedCount: {
+            $sum: {
+              $cond: [
+                {
+                  $and: [
+                    { $eq: ['$status', 'resolved'] },
+                    { $ne: ['$resolvedAt', null] }
+                  ]
+                },
+                1,
+                0
+              ]
+            }
+          }
+        }
+      }
+    ]);
+
+    const metricsMap = new Map(metrics.map(m => [String(m._id), m]));
+
+    res.json(workers.map(worker => {
+      const m = metricsMap.get(String(worker._id));
+      return {
+        _id: worker._id,
+        name: worker.name,
+        department: worker.department,
+        total: m?.total || 0,
+        completed: m?.completed || 0,
+        pending: m?.pending || 0,
+        averageResolutionHours: m?.resolvedCount
+          ? Math.round(m.totalResolutionTime / m.resolvedCount / 3600000 * 10) / 10
+          : null
+      };
     }));
-    res.json(metrics);
-  } catch (e) { next(e); }
+  } catch (e) {
+    next(e);
+  }
 });
 
 router.post('/issues/:id/feedback', protect, async (req, res, next) => {
