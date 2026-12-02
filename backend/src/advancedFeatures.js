@@ -106,7 +106,21 @@ router.post('/duplicates/check', protect, async (req, res, next) => {
   try {
     const { description = '', latitude, longitude, excludeId } = req.body;
     const lat = Number(latitude), lng = Number(longitude);
-    if (String(description).trim().length < 8 || !Number.isFinite(lat) || !Number.isFinite(lng)) return res.status(400).json({ message: 'Description and valid map coordinates are required.' });
+    
+    if (
+      typeof description !== 'string' ||
+      description.trim().length < 8 ||
+      !Number.isFinite(lat) ||
+      !Number.isFinite(lng) ||
+      lat < -90 ||
+      lat > 90 ||
+      lng < -180 ||
+      lng > 180
+    ) {
+      return res.status(400).json({
+        message: 'Description and valid map coordinates are required.'
+      });
+    }
     const nearby = await Issue.find({
       ...(excludeId && mongoose.isValidObjectId(excludeId) ? { _id: { $ne: excludeId } } : {}),
       status: { $nin: ['rejected'] },
