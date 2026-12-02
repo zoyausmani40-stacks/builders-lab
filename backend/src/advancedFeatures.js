@@ -92,6 +92,11 @@ router.get('/notifications', protect, async (req, res, next) => {
 });
 router.patch('/notifications/:id/read', protect, async (req, res, next) => {
   try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({
+        message: 'Invalid notification ID.'
+      });
+    }
     const item = await Notification.findOneAndUpdate({ _id: req.params.id, user: req.user._id }, { read: true }, { new: true });
     if (!item) return res.status(404).json({ message: 'Notification not found' });
     res.json(item);
@@ -119,6 +124,11 @@ router.post('/duplicates/check', protect, async (req, res, next) => {
     ) {
       return res.status(400).json({
         message: 'Description and valid map coordinates are required.'
+      });
+    }
+    if (excludeId && !mongoose.isValidObjectId(excludeId)) {
+      return res.status(400).json({
+        message: 'Invalid complaint ID to exclude.'
       });
     }
     const nearby = await Issue.find({
@@ -151,6 +161,11 @@ router.post('/issues/:id/feedback', protect, async (req, res, next) => {
       return res.status(400).json({ message: 'Invalid complaint ID.' });
     }
     const rating = Number(req.body.rating), review = String(req.body.review || '').trim();
+    if (review.length > 1000) {
+      return res.status(400).json({
+        message: 'Review cannot exceed 1000 characters.'
+      });
+    }
     if (!Number.isInteger(rating) || rating < 1 || rating > 5) return res.status(400).json({ message: 'Rating must be between 1 and 5.' });
     const issue = await Issue.findById(req.params.id);
     if (!issue) return res.status(404).json({ message: 'Complaint not found' });
@@ -162,7 +177,7 @@ router.post('/issues/:id/feedback', protect, async (req, res, next) => {
         _id: issue._id,
         citizen: req.user._id,
         status: 'resolved',
-        'feedback.rating': { $exists: false }
+        'feedback.rating': null
       },
       {
         $set: {
