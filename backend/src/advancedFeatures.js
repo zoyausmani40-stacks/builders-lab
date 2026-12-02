@@ -147,6 +147,9 @@ router.get('/workers/performance', protect, allow('officer','admin'), async (_re
 
 router.post('/issues/:id/feedback', protect, async (req, res, next) => {
   try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({ message: 'Invalid complaint ID.' });
+    }
     const rating = Number(req.body.rating), review = String(req.body.review || '').trim();
     if (!Number.isInteger(rating) || rating < 1 || rating > 5) return res.status(400).json({ message: 'Rating must be between 1 and 5.' });
     const issue = await Issue.findById(req.params.id);
@@ -154,9 +157,30 @@ router.post('/issues/:id/feedback', protect, async (req, res, next) => {
     if (String(issue.citizen) !== String(req.user._id)) return res.status(403).json({ message: 'Only the reporting citizen can submit feedback.' });
     if (issue.status !== 'resolved') return res.status(400).json({ message: 'Feedback is available after the complaint is resolved.' });
     if (issue.feedback?.rating) return res.status(409).json({ message: 'Feedback has already been submitted.' });
-    issue.feedback = { rating, review, submittedAt: new Date() };
-    await issue.save();
-    res.status(201).json({ message: 'Thank you for your feedback.', feedback: issue.feedback });
+    const updatedIssue = await Issue.findOneAndUpdate(
+      {
+        _id: issue._id,
+        citizen: req.user._id,
+        status: 'resolved',
+        'feedback.rating': { $exists: false }
+      },
+      {
+        $set: {
+          feedback: { rating, review, submittedAt: new Date() }
+        }
+      },
+      { new: true, runValidators: true }
+      );
+
+      if (!updatedIssue) {
+        return res.status(409).json({
+          message: 'Feedback has already been submitted or complaint is no longer eligible.'
+        });
+      }
+      res.status(201).json({
+        message: 'Thank you for your feedback.',
+        feedback: updatedIssue.feedback
+      });
   } catch (e) { next(e); }
 });
 
