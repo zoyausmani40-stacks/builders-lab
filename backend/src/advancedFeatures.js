@@ -75,7 +75,15 @@ router.post('/ai/suggest', protect, (req, res) => {
 router.get('/heatmap', protect, allow('officer','admin'), async (_req, res, next) => {
   try {
     const rows = await Issue.find({ status: { $ne: 'rejected' } }).select('location status priority').lean();
-    const points = rows.filter(x => x.location?.coordinates?.length === 2).map(x => ({
+    const points = rows.filter(x => {
+      const coords = x.location?.coordinates;
+      return Array.isArray(coords) &&
+      coords.length === 2 &&
+      Number.isFinite(coords[0]) &&
+      Number.isFinite(coords[1]) &&
+      coords[0] >= -180 && coords[0] <= 180 &&
+      coords[1] >= -90 && coords[1] <= 90;
+    }).map(x => ({
       lat: x.location.coordinates[1], lng: x.location.coordinates[0],
       intensity: x.priority === 'critical' ? 1 : x.priority === 'high' ? .8 : x.priority === 'medium' ? .55 : .3,
       status: x.status
@@ -92,6 +100,11 @@ router.get('/notifications', protect, async (req, res, next) => {
 });
 router.patch('/notifications/:id/read', protect, async (req, res, next) => {
   try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({
+        message: 'Invalid notification ID.'
+      });
+    }
     const item = await Notification.findOneAndUpdate({ _id: req.params.id, user: req.user._id }, { read: true }, { new: true });
     if (!item) return res.status(404).json({ message: 'Notification not found' });
     res.json(item);
@@ -106,9 +119,19 @@ router.post('/duplicates/check', protect, async (req, res, next) => {
   try {
     const { description = '', latitude, longitude, excludeId } = req.body;
     const lat = Number(latitude), lng = Number(longitude);
+    if (
+      typeof latitude !== 'number' ||
+      typeof longitude !== 'number'
+    ) {
+      return res.status(400).json({
+        message: 'Latitude and longitude must be numbers.'
+      });
+    }
     
     if (
       typeof description !== 'string' ||
+      latitude === undefined || latitude === null || latitude === '' ||
+      longitude === undefined || longitude === null || longitude === '' ||
       description.trim().length < 8 ||
       !Number.isFinite(lat) ||
       !Number.isFinite(lng) ||
@@ -119,6 +142,11 @@ router.post('/duplicates/check', protect, async (req, res, next) => {
     ) {
       return res.status(400).json({
         message: 'Description and valid map coordinates are required.'
+      });
+    }
+    if (excludeId && !mongoose.isValidObjectId(excludeId)) {
+      return res.status(400).json({
+        message: 'Invalid complaint ID to exclude.'
       });
     }
     const nearby = await Issue.find({
@@ -134,15 +162,84 @@ router.post('/duplicates/check', protect, async (req, res, next) => {
 
 router.get('/workers/performance', protect, allow('officer','admin'), async (_req, res, next) => {
   try {
-    const workers = await User.find({ role: 'worker', active: true }).select('name email department').lean();
-    const metrics = await Promise.all(workers.map(async worker => {
-      const rows = await Issue.find({ assignedTo: worker._id }).select('status createdAt resolvedAt').lean();
-      const completed = rows.filter(x => x.status === 'resolved');
-      const durations = completed.filter(x => x.resolvedAt).map(x => (new Date(x.resolvedAt) - new Date(x.createdAt)) / 3600000).filter(Number.isFinite);
-      return { _id: worker._id, name: worker.name, department: worker.department, total: rows.length, completed: completed.length, pending: rows.filter(x => !['resolved','rejected'].includes(x.status)).length, averageResolutionHours: durations.length ? Math.round(durations.reduce((a,b)=>a+b,0)/durations.length*10)/10 : null };
+    const workers = await User.find({
+      role: 'worker',
+      active: true
+    }).select('name email department').lean();
+
+    const metrics = await Issue.aggregate([
+      {
+        $match: {
+          assignedTo: { $in: workers.map(w => w._id) }
+        }
+      },
+      {
+        $group: {
+          _id: '$assignedTo',
+          total: { $sum: 1 },
+          completed: {
+            $sum: { $cond: [{ $eq: ['$status', 'resolved'] }, 1, 0] }
+          },
+          pending: {
+            $sum: {
+              $cond: [
+                { $not: [{ $in: ['$status', ['resolved', 'rejected']] }] },
+                1,
+                0
+              ]
+            }
+          },
+          totalResolutionTime: {
+            $sum: {
+              $cond: [
+                {
+                  $and: [
+                    { $eq: ['$status', 'resolved'] },
+                    { $ne: ['$resolvedAt', null] }
+                  ]
+                },
+                { $subtract: ['$resolvedAt', '$createdAt'] },
+                0
+              ]
+            }
+          },
+          resolvedCount: {
+            $sum: {
+              $cond: [
+                {
+                  $and: [
+                    { $eq: ['$status', 'resolved'] },
+                    { $ne: ['$resolvedAt', null] }
+                  ]
+                },
+                1,
+                0
+              ]
+            }
+          }
+        }
+      }
+    ]);
+
+    const metricsMap = new Map(metrics.map(m => [String(m._id), m]));
+
+    res.json(workers.map(worker => {
+      const m = metricsMap.get(String(worker._id));
+      return {
+        _id: worker._id,
+        name: worker.name,
+        department: worker.department,
+        total: m?.total || 0,
+        completed: m?.completed || 0,
+        pending: m?.pending || 0,
+        averageResolutionHours: m?.resolvedCount
+          ? Math.round(m.totalResolutionTime / m.resolvedCount / 3600000 * 10) / 10
+          : null
+      };
     }));
-    res.json(metrics);
-  } catch (e) { next(e); }
+  } catch (e) {
+    next(e);
+  }
 });
 
 router.post('/issues/:id/feedback', protect, async (req, res, next) => {
@@ -151,6 +248,11 @@ router.post('/issues/:id/feedback', protect, async (req, res, next) => {
       return res.status(400).json({ message: 'Invalid complaint ID.' });
     }
     const rating = Number(req.body.rating), review = String(req.body.review || '').trim();
+    if (review.length > 1000) {
+      return res.status(400).json({
+        message: 'Review cannot exceed 1000 characters.'
+      });
+    }
     if (!Number.isInteger(rating) || rating < 1 || rating > 5) return res.status(400).json({ message: 'Rating must be between 1 and 5.' });
     const issue = await Issue.findById(req.params.id);
     if (!issue) return res.status(404).json({ message: 'Complaint not found' });
@@ -162,7 +264,7 @@ router.post('/issues/:id/feedback', protect, async (req, res, next) => {
         _id: issue._id,
         citizen: req.user._id,
         status: 'resolved',
-        'feedback.rating': { $exists: false }
+        'feedback.rating': null
       },
       {
         $set: {
