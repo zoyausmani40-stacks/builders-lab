@@ -119,6 +119,14 @@ router.post('/duplicates/check', protect, async (req, res, next) => {
   try {
     const { description = '', latitude, longitude, excludeId } = req.body;
     const lat = Number(latitude), lng = Number(longitude);
+    if (
+      typeof latitude !== 'number' ||
+      typeof longitude !== 'number'
+    ) {
+      return res.status(400).json({
+        message: 'Latitude and longitude must be numbers.'
+      });
+    }
     
     if (
       typeof description !== 'string' ||
