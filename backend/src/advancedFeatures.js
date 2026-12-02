@@ -16,9 +16,29 @@ const notificationSchema = new mongoose.Schema({
 const Notification = mongoose.models.CivicNotification || mongoose.model('CivicNotification', notificationSchema);
 
 export async function createNotification(io, userId, title, message, issueId = null) {
-  if (!userId) return;
-  const notification = await Notification.create({ user: userId, title, message, issue: issueId });
-  io?.to(`user:${String(userId)}`).emit('notification:new', notification);
+  if (!userId) return null;
+
+  let notification;
+
+  try {
+    notification = await Notification.create({
+      user: userId,
+      title,
+      message,
+      issue: issueId
+    });
+  } catch (error) {
+    console.error('Notification creation failed:', error.message);
+    return null;
+  }
+
+  try {
+    io?.to(`user:${String(userId)}`).emit('notification:new', notification);
+  } catch (error) {
+    console.error('Notification emit failed:', error.message);
+  }
+
+  return notification;
 }
 
 function tokenize(value = '') {
